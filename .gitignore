@@ -1,0 +1,24 @@
+# OS
+.DS_Store
+Thumbs.db
+
+# Go
+apps/api/uploads/*
+apps/api/bin/
+
+# Node
+apps/web/node_modules/
+apps/web/dist/
+
+# IDE
+.idea/
+.vscode/
+*.swp
+
+# Interview prep (personal)
+简历*.md
+project-interview-prompt-template.md
+docs/specs/
+docs/superpowers/
+tests/*.json
+*.exe
