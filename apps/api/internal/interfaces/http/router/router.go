@@ -5,6 +5,8 @@ import (
 	applicationexposure "SwiftFeed/internal/application/exposure"
 	applicationfeed "SwiftFeed/internal/application/feed"
 	applicationinteraction "SwiftFeed/internal/application/interaction"
+	applicationmessage "SwiftFeed/internal/application/message"
+	applicationplayback "SwiftFeed/internal/application/playback"
 	applicationrecommendation "SwiftFeed/internal/application/recommendation"
 	applicationrelation "SwiftFeed/internal/application/relation"
 	applicationvideo "SwiftFeed/internal/application/video"
@@ -17,7 +19,9 @@ import (
 	infraexposure "SwiftFeed/internal/infra/persistence/exposure"
 	infrafeed "SwiftFeed/internal/infra/persistence/feed"
 	infrainteraction "SwiftFeed/internal/infra/persistence/interaction"
+	inframessage "SwiftFeed/internal/infra/persistence/message"
 	migration "SwiftFeed/internal/infra/persistence/migration"
+	infraplayback "SwiftFeed/internal/infra/persistence/playback"
 	infrarecommendation "SwiftFeed/internal/infra/persistence/recommendation"
 	infrarelation "SwiftFeed/internal/infra/persistence/relation"
 	infravideo "SwiftFeed/internal/infra/persistence/video"
@@ -25,7 +29,9 @@ import (
 	interfaceshttpexposure "SwiftFeed/internal/interfaces/http/exposure"
 	interfaceshttpfeed "SwiftFeed/internal/interfaces/http/feed"
 	interfaceshttpinteraction "SwiftFeed/internal/interfaces/http/interaction"
+	interfaceshttpmessage "SwiftFeed/internal/interfaces/http/message"
 	interfaceshttpmiddleware "SwiftFeed/internal/interfaces/http/middleware"
+	interfaceshttpplayback "SwiftFeed/internal/interfaces/http/playback"
 	interfaceshttprecommendation "SwiftFeed/internal/interfaces/http/recommendation"
 	interfaceshttprelation "SwiftFeed/internal/interfaces/http/relation"
 	interfaceshttpupload "SwiftFeed/internal/interfaces/http/upload"
@@ -84,6 +90,12 @@ func Register(g *gin.Engine, cfg *infraconfig.Config, db *sql.DB) error {
 	feedService := applicationfeed.New(feedRepo, feedOptions...)
 	feedHandler := interfaceshttpfeed.New(feedService)
 	interactionRepo := infrainteraction.New(gormDB)
+	messageRepo := inframessage.New(gormDB)
+	messageService := applicationmessage.New(messageRepo)
+	messageHandler := interfaceshttpmessage.New(messageService)
+	playbackRepo := infraplayback.New(gormDB)
+	playbackService := applicationplayback.New(playbackRepo)
+	playbackHandler := interfaceshttpplayback.New(playbackService)
 	if cfg.RabbitMQ.URL != "" {
 		rabbitMQ, err = inframq.NewRabbitMQ(cfg.RabbitMQ)
 		if err != nil {
@@ -96,6 +108,9 @@ func Register(g *gin.Engine, cfg *infraconfig.Config, db *sql.DB) error {
 			}
 		}
 	}
+	messageWriter := NewMessageWriter(messageService)
+	interactionOptions = append(interactionOptions, applicationinteraction.WithMessageWriter(messageWriter))
+	relationOptions := []applicationrelation.Option{applicationrelation.WithMessageWriter(messageWriter)}
 	videoService := applicationvideo.New(videoRepo, videoOptions...)
 	videoHandler := interfaceshttpvideo.New(videoService)
 	interactionService := applicationinteraction.New(interactionRepo, interactionOptions...)
@@ -104,7 +119,6 @@ func Register(g *gin.Engine, cfg *infraconfig.Config, db *sql.DB) error {
 	exposureService := applicationexposure.New(exposureRepo, exposureOptions...)
 	exposureHandler := interfaceshttpexposure.New(exposureService)
 	relationRepo := infrarelation.New(gormDB)
-	relationOptions := []applicationrelation.Option{}
 	if feedCache != nil {
 		relationOptions = append(relationOptions, applicationrelation.WithFollowFeedBackfiller(NewFollowFeedBackfiller(feedRepo, feedCache)))
 	}
@@ -160,13 +174,33 @@ func Register(g *gin.Engine, cfg *infraconfig.Config, db *sql.DB) error {
 	api.POST("/video-view-events", authMiddleware, exposureHandler.CreateViewEvent)
 	// 删除评论只需要评论自身 ID，所以放在顶层 comments 资源下。
 	api.DELETE("/comments/:commentId", authMiddleware, interactionHandler.DeleteComment)
+	api.GET("/messages", authMiddleware, messageHandler.List)
+	api.PATCH("/messages", authMiddleware, messageHandler.MarkRead)
+	api.GET("/message-stats/unread", authMiddleware, messageHandler.CountUnread)
+	api.GET("/playback-config", authMiddleware, playbackHandler.GetConfig)
+	api.GET("/preload-videos", authMiddleware, playbackHandler.ListPreloadVideos)
+	api.POST("/playback-qos-reports", authMiddleware, playbackHandler.CreateQoSReport)
 
 	internal := g.Group("/internal")
 	internal.POST("/recommendation-candidates", recommendationHandler.ListCandidates)
 	internal.POST("/exposure-decisions", recommendationHandler.DecideExposures)
 	internal.POST("/exposures", recommendationHandler.SaveExposures)
+	internal.POST("/messages", interfaceshttpmiddleware.NewInternalTokenAuth(cfg.Internal.Token), messageHandler.Create)
+	internal.POST("/playback-qos-reports", interfaceshttpmiddleware.NewInternalTokenAuth(cfg.Internal.Token), playbackHandler.CreateInternalQoSReport)
 
 	return nil
+}
+
+type MessageWriter struct {
+	service *applicationmessage.Service
+}
+
+func NewMessageWriter(service *applicationmessage.Service) *MessageWriter {
+	return &MessageWriter{service: service}
+}
+
+func (w *MessageWriter) CreateFromEvent(ctx context.Context, userID int64, messageType string, title string, content string, eventID string, idempotencyKey string) (any, error) {
+	return w.service.CreateFromEvent(ctx, userID, messageType, title, content, eventID, idempotencyKey)
 }
 
 type FollowFeedBackfiller struct {

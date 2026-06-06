@@ -6,6 +6,8 @@ import (
 	infraexposure "SwiftFeed/internal/infra/persistence/exposure"
 	infrafeed "SwiftFeed/internal/infra/persistence/feed"
 	infrainteraction "SwiftFeed/internal/infra/persistence/interaction"
+	inframessage "SwiftFeed/internal/infra/persistence/message"
+	infraplayback "SwiftFeed/internal/infra/persistence/playback"
 	infrarelation "SwiftFeed/internal/infra/persistence/relation"
 	infravideo "SwiftFeed/internal/infra/persistence/video"
 
@@ -23,6 +25,9 @@ func AutoMigrate(db *gorm.DB) error {
 		&infraexposure.ExposureModel{},
 		&infrainteraction.ActionModel{},
 		&infrainteraction.CommentModel{},
+		&inframessage.MessageModel{},
+		&infraplayback.ConfigModel{},
+		&infraplayback.QoSLogModel{},
 		&infrarelation.FollowModel{},
 		&infrarelation.RelationStatModel{},
 	); err != nil {
